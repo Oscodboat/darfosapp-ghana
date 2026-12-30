@@ -104,7 +104,7 @@ if st.session_state.user is None:
         if st.button("Login"):
             if time.time()<st.session_state.lock_until:
                 st.error("Locked. Wait and try again.")
-            elif username==ADMIN_USERNAME and password==ADMIN_PASSWORD:
+            elif username==ADMIN_USERNAME and (password==ADMIN_PASSWORD or (get_user(username) and get_user(username)["password"]==hash_pw(password))):
                 st.session_state.user="admin"; st.rerun()
             else:
                 user=get_user(username)
@@ -148,12 +148,38 @@ if not is_admin:
         st.sidebar.success("Account Active")
     else:
         st.sidebar.error("Expired - Please Pay")
-menu=["Dashboard","Risk Score","Benford's Law Test","Duplicate Test","Round & Threshold","Weekend & Night","Split Payment","Same Amount","Supplier Concentration","Missing Sequence","High Value & Outlier","Negative & Reversal","New & Dormant Supplier","Payroll Fraud","Procurement Fraud","Journal Fraud","Ghana Tax & MoMo","Extract From Device","Digital Forensics","Digital Forensic Imaging","Mobile Forensics","Mobile Image Analyzer","Compliance & Ghana Law","Case Management","Download Report","Pay / Renew"]
+menu=["Dashboard","Risk Score","Benford's Law Test","Duplicate Test","Round & Threshold","Weekend & Night","Split Payment","Same Amount","Supplier Concentration","Missing Sequence","High Value & Outlier","Negative & Reversal","New & Dormant Supplier","Payroll Fraud","Procurement Fraud","Journal Fraud","Ghana Tax & MoMo","Extract From Device","Digital Forensics","Digital Forensic Imaging","Mobile Forensics","Mobile Image Analyzer","Compliance & Ghana Law","Case Management","Download Report","Pay / Renew","Change Password"]
 if is_admin: menu.append("Admin Panel")
 page=st.sidebar.radio("Menu",menu)
 if st.sidebar.button("Logout"): st.session_state.user=None; st.rerun()
-st.sidebar.caption("DARFOSAPP Version 7.14 Fixed Retriever Edition")
+st.sidebar.caption("DARFOSAPP Version 7.15 Fixed Retriever Edition")
 st.sidebar.caption("Developed by DARKWAH BOATENG")
+if page=="Change Password":
+    st.title("🔐 Change Password")
+    if is_admin:
+        st.header("Change Admin Password")
+        st.write("Admin password changed here will work for admin login. Keep it secret. You can also change ADMIN_PASSWORD in Streamlit Secrets.")
+    else:
+        st.header("Change My Password")
+    old_pw=st.text_input("Current Password",type="password",key="old_pw")
+    new_pw2=st.text_input("New Password",type="password",key="new_pw2")
+    confirm_pw=st.text_input("Confirm New Password",type="password",key="confirm_pw")
+    if st.button("Change Password"):
+        if len(new_pw2)<6: st.error("New password at least 6 characters.")
+        elif new_pw2!=confirm_pw: st.error("New password and confirm password do not match.")
+        elif is_admin:
+            admin_row=get_user(ADMIN_USERNAME)
+            if old_pw!=ADMIN_PASSWORD and not (admin_row and admin_row["password"]==hash_pw(old_pw)): st.error("Current admin password is wrong.")
+            elif admin_row:
+                supabase.table("users").update({"password":hash_pw(new_pw2)}).eq("username",ADMIN_USERNAME).execute(); st.success("Admin password changed. Logout and login with new password.")
+            else:
+                supabase.table("users").insert({"username":ADMIN_USERNAME,"password":hash_pw(new_pw2),"expiry":"2099-12-31","plan":"Admin"}).execute(); st.success("Admin password changed. Logout and login with new password.")
+        else:
+            user=get_user(current_user)
+            if not user or user["password"]!=hash_pw(old_pw): st.error("Current password is wrong.")
+            else:
+                supabase.table("users").update({"password":hash_pw(new_pw2)}).eq("username",current_user).execute(); st.success("Password changed. Logout and login with new password.")
+    st.stop()
 if page=="Admin Panel" and is_admin:
     st.title("Admin Panel - Activate Customers")
     users=supabase.table("users").select("username, expiry, plan").execute().data
@@ -411,7 +437,7 @@ if page=="Case Management":
     if st.session_state.cases: st.dataframe(pd.DataFrame(st.session_state.cases),use_container_width=True)
     st.stop()
 sample=pd.DataFrame({"supplier":["ABC Ltd","XYZ Ltd","ABC Ltd","Kofi Ventures","Ama Supplies","XYZ Ltd"],"amount":[1250,3400,1250,9999,5000,10000],"date":["2026-12-01","2026-12-01","2026-12-01","2026-12-02","2026-12-02","2026-12-05"],"invoice_no":[1001,1002,1001,1004,1005,1006],"entered_by":["ama","kofi","ama","kofi","ama","kofi"]})
-st.title("🔍 DARFOSAPP Version 7.14")
+st.title("🔍 DARFOSAPP Version 7.15")
 uploaded=st.file_uploader("Upload Excel or CSV supplier,amount,date",type=["csv","xlsx","xls"]) if is_active or is_admin else None
 st.caption("Excel improvement: accepts CSV/XLSX/XLS, cleans GHc/commas in amount, and recognises columns like Supplier Name, Amount Paid, Transaction Date.")
 df=pd.read_csv(uploaded) if uploaded and uploaded.name.endswith(".csv") else pd.read_excel(uploaded) if uploaded else sample.copy()
