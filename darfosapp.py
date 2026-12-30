@@ -1,6 +1,7 @@
+# DARFOSAPP VERSION 7.37
 import streamlit as st
 import pandas as pd
-import collections, io, hashlib, time, re, zipfile, tarfile, json
+import collections, io, hashlib, time, re, zipfile, tarfile, json, random
 import plotly.express as px
 from datetime import date, timedelta, datetime
 from reportlab.lib.pagesizes import A4
@@ -17,7 +18,12 @@ MOMO_NUMBER="024 696 3816"
 WA_NUMBER="+233246963816"
 ADMIN_USERNAME=st.secrets.get("ADMIN_USERNAME","admin")
 ADMIN_PASSWORD=st.secrets.get("ADMIN_PASSWORD","change-me-local-only")
-supabase=create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
+try:
+    supabase=create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
+except Exception as e:
+    st.error("Secrets error: check SUPABASE_URL and SUPABASE_KEY in Streamlit Secrets.")
+    st.code(str(e))
+    st.stop()
 RETRIEVER_CODE=r'''
 import subprocess
 import zipfile
@@ -88,9 +94,15 @@ def hash_pw(pw):
 def get_user(username):
     res=supabase.table("users").select("*").eq("username",username).execute()
     return res.data[0] if res.data else None
+def save_record(prefix,parts):
+    rid=prefix+str(int(time.time()*1000)); data="|".join([str(x).replace("|","/") for x in parts]); supabase.table("users").insert({"username":rid,"password":hash_pw(rid),"expiry":"2099-12-31","plan":prefix.strip("_")+"|"+data}).execute()
+def get_records(prefix):
+    rows=supabase.table("users").select("*").execute().data or []; return [str(u.get("plan","")).split("|")[1:] for u in rows if str(u.get("username","")).startswith(prefix)]
 if "user" not in st.session_state: st.session_state.user=None
 if "login_attempts" not in st.session_state: st.session_state.login_attempts=0
 if "lock_until" not in st.session_state: st.session_state.lock_until=0
+if "captcha_a" not in st.session_state: st.session_state.captcha_a=random.randint(2,9)
+if "captcha_b" not in st.session_state: st.session_state.captcha_b=random.randint(2,9)
 if "cases" not in st.session_state: st.session_state.cases=[]
 if st.session_state.user is None:
     st.title("🔍 DARFOSAPP")
@@ -100,11 +112,11 @@ if st.session_state.user is None:
     tab1,tab2,tab3=st.tabs(["Login","Register Free Trial","Forgot Password"])
     with tab1:
         username=st.text_input("Username",key="login_user")
-        password=st.text_input("Password",type="password",key="login_pw")
+        password=st.text_input("Password",type="password",key="login_pw"); st.caption("🔐 Login Security: answer security question. 5 wrong attempts locks 5 minutes."); captcha=st.number_input(f"Security Question: What is {st.session_state.captcha_a} + {st.session_state.captcha_b} ?",min_value=0,max_value=99,step=1,key="login_captcha")
         if st.button("Login"):
-            if time.time()<st.session_state.lock_until:
-                st.error("Locked. Wait and try again.")
-            elif username==ADMIN_USERNAME and password==ADMIN_PASSWORD:
+            if time.time()<st.session_state.lock_until: st.error("Locked. Wait 5 minutes.")
+            elif int(captcha)!=st.session_state.captcha_a+st.session_state.captcha_b: st.session_state.captcha_a=random.randint(2,9); st.session_state.captcha_b=random.randint(2,9); st.error("Wrong security answer.")
+            elif username==ADMIN_USERNAME and (password==ADMIN_PASSWORD or (get_user(username) and get_user(username)["password"]==hash_pw(password))):
                 st.session_state.user="admin"; st.rerun()
             else:
                 user=get_user(username)
@@ -117,17 +129,28 @@ if st.session_state.user is None:
                         st.error("Too many wrong attempts. Locked 5 minutes.")
                     else: st.error("Wrong username or password.")
     with tab2:
-        new_user=st.text_input("Choose Username",key="reg_user")
-        new_pw=st.text_input("Choose Password",type="password",key="reg_pw")
-        agree=st.checkbox("I agree to lawful use under Ghana law, only devices/data I own or have consent/court order for")
-        if st.button("Create Account - 3 Days Free"):
-            if not agree: st.error("Tick lawful use agreement.")
+        st.header("Register - Investigators Only"); st.warning("Only investigators. All fields mandatory.")
+        with st.form("register_form"):
+            full_name=st.text_input("Full Name *"); new_user=st.text_input("Choose Username *"); new_pw=st.text_input("Choose Password *",type="password"); phone=st.text_input("Phone Number (WhatsApp) *",key="reg_phone2"); email=st.text_input("Email Address *",key="reg_email2")
+            occupation=st.selectbox("Occupation / Profession *",["","Forensic Accountant","Fraud Investigator","Auditor","Accountant","Police Investigator","Digital Forensic Investigator","Mobile Forensic Investigator","Compliance Officer","Risk Officer","Internal Auditor","Tax Investigator","Bank Investigator","Insurance Investigator","Lecturer / Student - Forensic Accounting","Other Investigator"])
+            organization=st.text_input("Organization / Institution *",key="reg_org2"); location=st.text_input("Location / City *",key="reg_location2"); id_number=st.text_input("Staff ID / Professional ID / Student ID *",key="reg_id2")
+            investigator_decl=st.checkbox("I declare I am an investigator / forensic, audit, compliance or law enforcement professional *"); agree=st.checkbox("I agree to lawful use under Ghana law, only devices/data I own or have consent/court order for *"); submitted=st.form_submit_button("Create Account - 3 Days Free")
+        if submitted:
+            email=st.session_state.get("reg_email2",email); location=st.session_state.get("reg_location2",location)
+            missing=[n for n,v in [("Full Name",full_name),("Username",new_user),("Password",new_pw),("Phone",phone),("Email",email),("Occupation",occupation),("Organization",organization),("Location",location),("ID Number",id_number)] if not str(v).strip()]
+            if missing: st.error("All registration fields are mandatory. Missing: "+", ".join(missing))
+            elif "@" not in email: st.error("Enter correct email.")
+            elif len(re.sub(r"\D","",phone))<10: st.error("Enter correct phone.")
+            elif not investigator_decl: st.error("Only investigators. Tick declaration.")
+            elif not agree: st.error("Tick lawful use agreement.")
             elif len(new_pw)<6: st.error("Password at least 6 characters.")
             elif get_user(new_user) or new_user==ADMIN_USERNAME: st.error("Username exists.")
             else:
-                expiry=str(date.today()+timedelta(days=3))
-                supabase.table("users").insert({"username":new_user,"password":hash_pw(new_pw),"expiry":expiry,"plan":"Trial"}).execute()
-                st.success(f"Created. Trial expires {expiry}. Login.")
+                expiry=str(date.today()+timedelta(days=3)); details="|".join([full_name,phone,email,occupation,organization,location,id_number])
+                try: supabase.table("users").insert({"username":new_user,"password":hash_pw(new_pw),"expiry":expiry,"plan":"Trial","full_name":full_name,"phone":phone,"email":email,"occupation":occupation,"organization":organization,"location":location,"id_number":id_number}).execute(); st.success(f"Created. Trial expires {expiry}. Login.")
+                except Exception:
+                    try: supabase.table("users").insert({"username":new_user,"password":hash_pw(new_pw),"expiry":expiry,"plan":"Trial|"+details}).execute(); st.success(f"Created. Trial expires {expiry}. Login.")
+                    except Exception as e: st.error(f"Registration failed: {e}")
     with tab3:
         st.header("Forgot Password / Password Recovery")
         fp_user=st.text_input("Your Username",key="fp_user")
@@ -140,25 +163,128 @@ current_user=st.session_state.user
 is_admin=current_user=="admin"
 is_active=True; expiry_date=None; plan="Admin"
 if not is_admin:
-    user=get_user(current_user); expiry_date=date.fromisoformat(user["expiry"]); plan=user["plan"]; is_active=date.today()<=expiry_date
+    user=get_user(current_user); expiry_date=date.fromisoformat(user["expiry"]); plan=str(user["plan"]).split("|")[0]; is_active=date.today()<=expiry_date
 st.sidebar.title("🔍 DARFOSAPP"); st.sidebar.write(f"Welcome, {current_user}")
 if not is_admin:
     st.sidebar.write(f"Plan: {plan}"); st.sidebar.write(f"Expiry: {expiry_date}")
     if is_active:
-        st.sidebar.success("Account Active")
+        days_left=(expiry_date-date.today()).days; st.sidebar.success(f"Account Active - {days_left} days left")
+        if days_left<=3: st.sidebar.warning(f"⚠️ Expiry Reminder: {days_left} days left. Pay GHc {PRICE} MoMo {MOMO_NUMBER}.")
     else:
         st.sidebar.error("Expired - Please Pay")
-menu=["Dashboard","Risk Score","Benford's Law Test","Duplicate Test","Round & Threshold","Weekend & Night","Split Payment","Same Amount","Supplier Concentration","Missing Sequence","High Value & Outlier","Negative & Reversal","New & Dormant Supplier","Payroll Fraud","Procurement Fraud","Journal Fraud","Ghana Tax & MoMo","Extract From Device","Digital Forensics","Digital Forensic Imaging","Mobile Forensics","Mobile Image Analyzer","Compliance & Ghana Law","Case Management","Download Report","Pay / Renew"]
+menu=["Dashboard","Auto Fraud Summary","Risk Score","Benford's Law Test","Duplicate Test","Round & Threshold","Weekend & Night","Split Payment","Same Amount","Supplier Concentration","Missing Sequence","High Value & Outlier","Negative & Reversal","New & Dormant Supplier","Payroll Fraud","Procurement Fraud","Journal Fraud","Ghana Tax & MoMo","Extract From Device","Digital Forensics","Digital Forensic Imaging","Mobile Forensics","Mobile Image Analyzer","Compliance & Ghana Law","Case Management","Download Report","Pay / Renew","Feedback","My Profile","Payment Proof","My Cases","Change Password"]
 if is_admin: menu.append("Admin Panel")
 page=st.sidebar.radio("Menu",menu)
+if st.session_state.get("last_audit_page")!=page:
+    st.session_state.last_audit_page=page
+    try: save_record("__audit__",[current_user,page,str(date.today())])
+    except Exception: pass
 if st.sidebar.button("Logout"): st.session_state.user=None; st.rerun()
-st.sidebar.caption("DARFOSAPP Version 7.14 Fixed Retriever Edition")
+st.sidebar.caption("DARFOSAPP Version 7.37 Fixed Retriever Edition")
 st.sidebar.caption("Developed by DARKWAH BOATENG")
+try:
+    broadcasts=get_records("__broadcast__")
+    if broadcasts: st.info("📢 Admin Announcement: "+broadcasts[-1][1])
+except Exception: pass
+if page=="Auto Fraud Summary":
+    st.title("📊 Auto Fraud Summary"); auto_file=st.file_uploader("Upload Excel or CSV supplier,amount,date",type=["csv","xlsx","xls"],key="auto_file")
+    if auto_file:
+        adf=pd.read_csv(auto_file) if auto_file.name.endswith(".csv") else pd.read_excel(auto_file); adf.columns=[str(c).strip().lower().replace(" ","_") for c in adf.columns]
+        adf=adf.rename(columns={"supplier_name":"supplier","amount_paid":"amount","transaction_date":"date"})
+        if "amount" in adf:
+            adf["amount"]=pd.to_numeric(adf.amount.astype(str).str.replace("GHc","",regex=False).str.replace(",","",regex=False),errors="coerce").fillna(0)
+            dup=adf[adf.duplicated(subset=[c for c in ["supplier","amount","date"] if c in adf],keep=False)]; rnd=adf[(adf.amount%1000==0)&(adf.amount>0)]; highv=adf[adf.amount>=adf.amount.quantile(0.95)] if len(adf)>3 else adf
+            c1,c2,c3,c4=st.columns(4); c1.metric("Transactions",len(adf)); c2.metric("Total GHc",f"{adf.amount.sum():,.2f}"); c3.metric("Duplicates",len(dup)); c4.metric("Round",len(rnd))
+            st.header("Benford's Law Chart"); fd=adf[adf.amount>0].amount.astype(str).str.extract(r"([1-9])")[0].astype(int); ben=fd.value_counts(normalize=True).reindex(range(1,10),fill_value=0)*100; exp=pd.Series({d:100*__import__("math").log10(1+1/d) for d in range(1,10)}); bdf=pd.DataFrame({"Actual %":ben,"Expected %":exp}); st.bar_chart(bdf); st.dataframe(bdf,use_container_width=True)
+            risk=min(100,int(len(dup)*5+len(rnd)*3+len(highv)*2)); st.metric("Fraud Risk Score",f"{risk}/100"); st.progress(risk/100)
+            if "supplier" in adf: st.header("Supplier Risk Ranking"); sup=adf.groupby("supplier").agg(transactions=("amount","count"),total=("amount","sum")).reset_index().sort_values("total",ascending=False); st.dataframe(sup,use_container_width=True)
+            for sc in ["entered_by","staff","staff_name","user","officer"]:
+                if sc in adf: st.header("Staff Risk Ranking"); st.dataframe(adf.groupby(sc).agg(transactions=("amount","count"),total=("amount","sum")).reset_index().sort_values("total",ascending=False),use_container_width=True); break
+            for col in ["bank_account","momo_number","phone","staff_id"]:
+                if col in adf: st.header("Duplicate "+col); st.dataframe(adf[adf.duplicated(subset=[col],keep=False)],use_container_width=True)
+            for col in ["invoice_no","invoice_number","cheque_no","receipt_no"]:
+                if col in adf:
+                    nums=pd.to_numeric(adf[col].astype(str).str.extract(r"(\d+)")[0],errors="coerce").dropna().astype(int); missing=[n for n in range(nums.min(),nums.max()+1) if n not in set(nums)] if len(nums) else []; st.header("Missing Sequence "+col); st.write(missing[:100]); break
+            if "date" in adf:
+                adf["date_parsed"]=pd.to_datetime(adf["date"],errors="coerce"); wk=adf[adf.date_parsed.dt.dayofweek>=5]; st.header("Weekend Payments"); st.dataframe(wk,use_container_width=True)
+                if "supplier" in adf: st.header("New Supplier / First Payment Date"); st.dataframe(adf.groupby("supplier")["date_parsed"].min().reset_index().sort_values("date_parsed",ascending=False),use_container_width=True)
+                if "exit_date" in adf: adf["exit_parsed"]=pd.to_datetime(adf["exit_date"],errors="coerce"); st.header("Paid After Exit - Ghost Worker"); st.dataframe(adf[adf.date_parsed>adf.exit_parsed],use_container_width=True)
+            threshold=st.number_input("Approval Threshold GHc",value=5000.0,step=500.0); st.header("Split / Just Below Threshold"); st.dataframe(adf[(adf.amount<threshold)&(adf.amount>=threshold*0.8)],use_container_width=True)
+            st.header("Same Amount Payments"); st.dataframe(adf[adf.duplicated(subset=["amount"],keep=False)].sort_values("amount"),use_container_width=True)
+            st.header("Negative / Reversal"); st.dataframe(adf[adf.amount<0],use_container_width=True)
+            st.header("Procurement 3-Way Match")
+            if all(c in adf for c in ["po_amount","grn_amount","invoice_amount"]):
+                for c in ["po_amount","grn_amount","invoice_amount"]: adf[c]=pd.to_numeric(adf[c],errors="coerce").fillna(0)
+                st.dataframe(adf[(adf.po_amount!=adf.invoice_amount)|(adf.grn_amount!=adf.invoice_amount)],use_container_width=True)
+            else: st.info("Add po_amount, grn_amount, invoice_amount columns.")
+            st.header("Ghana Tax Check")
+            if "vat" in adf: adf["vat"]=pd.to_numeric(adf.vat,errors="coerce").fillna(0); st.dataframe(adf[abs(adf.vat-adf.amount*0.15)>1],use_container_width=True)
+            st.download_button("Download Auto Summary CSV",adf.to_csv(index=False).encode(),"auto_fraud_summary.csv","text/csv")
+        else: st.error("File must have amount column.")
+    st.stop()
+if page=="My Profile":
+    st.title("👤 My Profile")
+    if not is_admin:
+        u=get_user(current_user); parts=str(u.get("plan","")).split("|"); details=(parts[1:8]+[""]*7)[:7] if len(parts)>=8 else [""]*7
+        with st.form("profile_form"):
+            pf=[st.text_input(l,value=details[i] or "") for i,l in enumerate(["Full Name *","Phone *","Email *","Occupation *","Organization *","Location *","ID Number *"])]; sub=st.form_submit_button("Save Profile")
+        if sub:
+            if not all(x.strip() for x in pf): st.error("All profile fields mandatory.")
+            else: supabase.table("users").update({"plan":(parts[0] if parts else "Trial")+"|"+"|".join(pf)}).eq("username",current_user).execute(); st.success("Profile saved.")
+    st.stop()
+if page=="Payment Proof":
+    st.title("🧾 Payment Proof"); amt=st.number_input("Amount Paid GHc",min_value=0.0); txn=st.text_input("MoMo Transaction ID *"); ph=st.text_input("Phone Used *"); proof=st.file_uploader("Upload Screenshot",type=["png","jpg","jpeg"])
+    if st.button("Submit Payment Proof"):
+        if not txn.strip() or not ph.strip() or amt<=0: st.error("Amount, txn ID, phone mandatory.")
+        else: save_record("__payment__",[current_user,amt,txn,ph,proof.name if proof else "",hashlib.sha256(proof.getvalue()).hexdigest() if proof else "",str(date.today())]); st.success("Payment proof sent to admin.")
+    st.stop()
+if page=="My Cases":
+    st.title("🗂️ My Cases")
+    with st.form("case_form"):
+        ct=st.text_input("Case Title *"); cs=st.text_input("Suspect *"); cst=st.selectbox("Status",["Open","Under Investigation","Evidence Review","Reported","Closed"]); cn=st.text_area("Notes *"); sub=st.form_submit_button("Save Case")
+    if sub:
+        if not all([ct.strip(),cs.strip(),cn.strip()]): st.error("All case fields mandatory.")
+        else: save_record("__case__",[current_user,ct,cs,cst,cn,str(date.today())]); st.success("Case saved.")
+    cases=[c for c in get_records("__case__") if c and (is_admin or c[0]==current_user)]
+    if cases: st.dataframe(pd.DataFrame(cases),use_container_width=True)
+    st.stop()
+if page=="Feedback":
+    st.title("💬 User Feedback"); cat=st.selectbox("Category",["General","Bug / Error","Feature Request","Payment","Other"]); rating=st.slider("Rating",1,5,5); msg=st.text_area("Your Feedback *"); ph=st.text_input("Phone *")
+    if st.button("Send Feedback"):
+        if not msg.strip() or not ph.strip(): st.error("Feedback and phone mandatory.")
+        else:
+            try: supabase.table("feedback").insert({"username":current_user,"category":cat,"rating":rating,"message":msg,"phone":ph}).execute()
+            except Exception: save_record("__feedback__",[current_user,cat,rating,ph,msg])
+            st.success("Feedback sent to admin.")
+    st.stop()
+if page=="Change Password":
+    st.title("🔐 Change Password"); old=st.text_input("Current Password",type="password"); newp=st.text_input("New Password",type="password"); conf=st.text_input("Confirm New Password",type="password")
+    if st.button("Change Password"):
+        if len(newp)<6 or newp!=conf: st.error("Password at least 6 and must match confirm.")
+        elif is_admin:
+            row=get_user(ADMIN_USERNAME)
+            if old!=ADMIN_PASSWORD and not (row and row["password"]==hash_pw(old)): st.error("Current admin password wrong.")
+            elif row: supabase.table("users").update({"password":hash_pw(newp)}).eq("username",ADMIN_USERNAME).execute(); st.success("Admin password changed.")
+            else: supabase.table("users").insert({"username":ADMIN_USERNAME,"password":hash_pw(newp),"expiry":"2099-12-31","plan":"Admin"}).execute(); st.success("Admin password changed.")
+        else:
+            u=get_user(current_user)
+            if not u or u["password"]!=hash_pw(old): st.error("Current password wrong.")
+            else: supabase.table("users").update({"password":hash_pw(newp)}).eq("username",current_user).execute(); st.success("Password changed.")
+    st.stop()
 if page=="Admin Panel" and is_admin:
     st.title("Admin Panel - Activate Customers")
-    users=supabase.table("users").select("username, expiry, plan").execute().data
+    users=supabase.table("users").select("*").execute().data
     if users:
-        st.dataframe(pd.DataFrame(users), use_container_width=True)
+        udf=pd.DataFrame([u for u in users if not str(u.get("username","")).startswith("__")])
+        for col in ["username","full_name","phone","email","occupation","organization","location","id_number","expiry","plan"]:
+            if col not in udf: udf[col]=""
+        for idx,row in udf.iterrows():
+            parts=str(row.get("plan","")).split("|")
+            if len(parts)>=8:
+                udf.at[idx,"plan"]=parts[0]
+                for col,val in zip(["full_name","phone","email","occupation","organization","location","id_number"],parts[1:8]):
+                    if not str(udf.at[idx,col]).strip(): udf.at[idx,col]=val
+        udf=udf[["username","full_name","phone","email","occupation","organization","location","id_number","expiry","plan"]]; st.header("All Registered Users - Contacts"); st.dataframe(udf,use_container_width=True); st.download_button("Download Contacts CSV",udf.to_csv(index=False).encode(),"users_contacts.csv","text/csv")
     else:
         st.info("No users yet.")
     activate_user=st.text_input("Customer Username to Activate")
@@ -177,7 +303,45 @@ if page=="Admin Panel" and is_admin:
         elif len(temp_pw)<6: st.error("Temporary password at least 6 characters.")
         else:
             supabase.table("users").update({"password":hash_pw(temp_pw)}).eq("username",reset_user).execute()
-            st.success(f"Password reset for {reset_user}. Give temporary password by WhatsApp only.")
+            st.success(f"Password reset for {reset_user}.")
+    st.header("User Feedback")
+    try:
+        rows=get_records("__feedback__")
+        if rows: st.dataframe(pd.DataFrame(rows,columns=["username","category","rating","phone","message"][:len(rows[0])]),use_container_width=True)
+        else: st.info("No feedback yet.")
+    except Exception as e: st.info("No feedback yet.")
+    st.header("Deactivate User")
+    deact=st.text_input("Username to Deactivate")
+    if st.button("Deactivate User"):
+        if deact in [ADMIN_USERNAME,"admin"] or not get_user(deact): st.error("User not found or admin.")
+        else: supabase.table("users").update({"expiry":str(date.today()-timedelta(days=1))}).eq("username",deact).execute(); st.success("Deactivated.")
+    st.header("Payment Proofs")
+    try:
+        rows=get_records("__payment__")
+        if rows: st.dataframe(pd.DataFrame(rows[-100:],columns=["username","amount","txn","phone","screenshot","sha256","date"][:len(rows[0])]),use_container_width=True)
+        else: st.info("None yet.")
+    except Exception: st.info("None yet.")
+    st.header("All Cases")
+    try:
+        rows=get_records("__case__")
+        if rows: st.dataframe(pd.DataFrame(rows[-100:],columns=["username","title","suspect","status","notes","date"][:len(rows[0])]),use_container_width=True)
+        else: st.info("None yet.")
+    except Exception: st.info("None yet.")
+    st.header("Audit Trail")
+    try:
+        rows=get_records("__audit__")
+        if rows: st.dataframe(pd.DataFrame(rows[-100:],columns=["username","page","date"][:len(rows[0])]),use_container_width=True)
+        else: st.info("None yet.")
+    except Exception: st.info("None yet.")
+    st.header("Broadcast Announcement")
+    bmsg=st.text_area("Announcement")
+    if st.button("Send Broadcast"):
+        if bmsg.strip(): save_record("__broadcast__",[str(date.today()),bmsg]); st.success("Broadcast sent.")
+    st.header("Remove / Delete User")
+    rem=st.text_input("Username to Remove"); conf=st.checkbox("Confirm remove permanently")
+    if st.button("Remove User"):
+        if rem in [ADMIN_USERNAME,"admin"] or not conf or not get_user(rem): st.error("Check username and confirm.")
+        else: supabase.table("users").delete().eq("username",rem).execute(); st.success("User removed.")
     st.stop()
 if page=="Pay / Renew":
     st.title("💳 Pay / Renew DARFOSAPP Pro")
@@ -255,7 +419,7 @@ if page=="Digital Forensic Imaging":
         manifest={"case":img_case,"owner":img_owner,"device":img_device,"authority":img_authority,"investigator":img_investigator,"image":image_file.name,"size":len(data),"sha256":sha256,"md5":md5,"files":manifest_files}
         st.download_button("Download Manifest JSON",json.dumps(manifest,indent=2).encode(),"darfos_image_manifest.json","application/json")
         buf=io.BytesIO(); pdf=canvas.Canvas(buf,pagesize=A4); y=800
-        pdf.setFont("Helvetica-Bold",18); pdf.drawString(50,y,"DARFOSAPP 7.14 Imaging Report"); y-=30; pdf.setFont("Helvetica",11)
+        pdf.setFont("Helvetica-Bold",18); pdf.drawString(50,y,"DARFOSAPP 7.37 Imaging Report"); y-=30; pdf.setFont("Helvetica",11)
         for line in [f"Case: {img_case}",f"Owner: {img_owner}",f"Device: {img_device}",f"Authority: {img_authority}",f"Investigator: {img_investigator}",f"Image: {image_file.name}",f"Size: {len(data)}"]:
             pdf.drawString(50,y,line[:100]); y-=18
         pdf.drawString(50,y,"SHA-256:"); y-=15; pdf.setFont("Helvetica",8); pdf.drawString(50,y,sha256); y-=20; pdf.setFont("Helvetica",11); pdf.drawString(50,y,f"MD5: {md5}")
@@ -410,11 +574,13 @@ if page=="Case Management":
     if st.button("Add"): st.session_state.cases.append({"date":str(datetime.now()),"case":case_name,"suspect":suspect,"notes":notes})
     if st.session_state.cases: st.dataframe(pd.DataFrame(st.session_state.cases),use_container_width=True)
     st.stop()
-sample=pd.DataFrame({"supplier":["ABC Ltd","XYZ Ltd","ABC Ltd","Kofi Ventures","Ama Supplies","XYZ Ltd"],"amount":[1250,3400,1250,9999,5000,10000],"date":["2026-12-01","2026-12-01","2026-12-01","2026-12-02","2026-12-02","2026-12-05"],"invoice_no":[1001,1002,1001,1004,1005,1006],"entered_by":["ama","kofi","ama","kofi","ama","kofi"]})
-st.title("🔍 DARFOSAPP Version 7.14")
+st.title("🔍 DARFOSAPP Version 7.37")
 uploaded=st.file_uploader("Upload Excel or CSV supplier,amount,date",type=["csv","xlsx","xls"]) if is_active or is_admin else None
 st.caption("Excel improvement: accepts CSV/XLSX/XLS, cleans GHc/commas in amount, and recognises columns like Supplier Name, Amount Paid, Transaction Date.")
-df=pd.read_csv(uploaded) if uploaded and uploaded.name.endswith(".csv") else pd.read_excel(uploaded) if uploaded else sample.copy()
+if not uploaded:
+    st.info("Upload Excel or CSV file to start.")
+    st.stop()
+df=pd.read_csv(uploaded) if uploaded.name.endswith(".csv") else pd.read_excel(uploaded)
 df.columns=[c.strip().lower().replace(" ","_") for c in df.columns]
 df=df.rename(columns={"supplier_name":"supplier","vendor":"supplier","payee":"supplier","amount_paid":"amount","value":"amount","total":"amount","transaction_date":"date","payment_date":"date","invoice_number":"invoice_no"})
 if "supplier" not in df: df["supplier"]="Unknown"
@@ -483,7 +649,7 @@ elif page=="Download Report":
     st.download_button("High Risk CSV",high.to_csv(index=False).encode(),"high_risk.csv","text/csv")
 
 # ============================================================
-# EXPANDED GUIDANCE SECTIONS - DARFOSAPP 7.14
+# EXPANDED GUIDANCE SECTIONS - DARFOSAPP 7.37
 # ============================================================
 
 def fraud_guidance():
@@ -991,4 +1157,4 @@ def analyzer_guidance():
     st.write("Step 30: document evidence, verify hash, record authority, investigator, date, finding and recommendation for Mobile Analyzer Guidance.")
     return True
 
-st.caption("DARFOSAPP 7.14 | Developed by DARKWAH BOATENG")
+st.caption("DARFOSAPP 7.37 | Developed by DARKWAH BOATENG")
