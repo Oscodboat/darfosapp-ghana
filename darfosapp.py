@@ -1,4 +1,3 @@
-# DARFOSAPP VERSION 7.37
 import streamlit as st
 import pandas as pd
 import collections, io, hashlib, time, re, zipfile, tarfile, json, random
@@ -17,13 +16,8 @@ PRICE=300
 MOMO_NUMBER="024 696 3816"
 WA_NUMBER="+233246963816"
 ADMIN_USERNAME=st.secrets.get("ADMIN_USERNAME","admin")
-ADMIN_PASSWORD=st.secrets.get("ADMIN_PASSWORD","change-me-local-only")
-try:
-    supabase=create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
-except Exception as e:
-    st.error("Secrets error: check SUPABASE_URL and SUPABASE_KEY in Streamlit Secrets.")
-    st.code(str(e))
-    st.stop()
+ADMIN_PASSWORD=st.secrets.get("ADMIN_PASSWORD","CHANGE_ME_IN_SECRETS_2026@")
+supabase=create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
 RETRIEVER_CODE=r'''
 import subprocess
 import zipfile
@@ -108,8 +102,8 @@ if st.session_state.user is None:
     st.title("🔍 DARFOSAPP")
     st.subheader("Fraud, Digital & Mobile Forensic Investigation App")
     st.write("Act 843, Act 1038, NRCD 323, ISO/IEC 27037, NIST SP 800-86")
-    st.write(f"Pro: GHc {PRICE}/month | Free Trial: 3 days")
-    tab1,tab2,tab3=st.tabs(["Login","Register Free Trial","Forgot Password"])
+    st.write(f"Pro: GHc {PRICE}/month | Free Trial: 1 month")
+    tab1,tab2,tab3,tab4=st.tabs(["Login","Register Free Trial","Forgot Password","Admin Login"])
     with tab1:
         username=st.text_input("Username",key="login_user")
         password=st.text_input("Password",type="password",key="login_pw"); st.caption("🔐 Login Security: answer security question. 5 wrong attempts locks 5 minutes."); captcha=st.number_input(f"Security Question: What is {st.session_state.captcha_a} + {st.session_state.captcha_b} ?",min_value=0,max_value=99,step=1,key="login_captcha")
@@ -134,7 +128,7 @@ if st.session_state.user is None:
             full_name=st.text_input("Full Name *"); new_user=st.text_input("Choose Username *"); new_pw=st.text_input("Choose Password *",type="password"); phone=st.text_input("Phone Number (WhatsApp) *",key="reg_phone2"); email=st.text_input("Email Address *",key="reg_email2")
             occupation=st.selectbox("Occupation / Profession *",["","Forensic Accountant","Fraud Investigator","Auditor","Accountant","Police Investigator","Digital Forensic Investigator","Mobile Forensic Investigator","Compliance Officer","Risk Officer","Internal Auditor","Tax Investigator","Bank Investigator","Insurance Investigator","Lecturer / Student - Forensic Accounting","Other Investigator"])
             organization=st.text_input("Organization / Institution *",key="reg_org2"); location=st.text_input("Location / City *",key="reg_location2"); id_number=st.text_input("Staff ID / Professional ID / Student ID *",key="reg_id2")
-            investigator_decl=st.checkbox("I declare I am an investigator / forensic, audit, compliance or law enforcement professional *"); agree=st.checkbox("I agree to lawful use under Ghana law, only devices/data I own or have consent/court order for *"); submitted=st.form_submit_button("Create Account - 3 Days Free")
+            investigator_decl=st.checkbox("I declare I am an investigator / forensic, audit, compliance or law enforcement professional *"); agree=st.checkbox("I agree to lawful use under Ghana law, only devices/data I own or have consent/court order for *"); submitted=st.form_submit_button("Create Account - 1 Month Free")
         if submitted:
             email=st.session_state.get("reg_email2",email); location=st.session_state.get("reg_location2",location)
             missing=[n for n,v in [("Full Name",full_name),("Username",new_user),("Password",new_pw),("Phone",phone),("Email",email),("Occupation",occupation),("Organization",organization),("Location",location),("ID Number",id_number)] if not str(v).strip()]
@@ -146,7 +140,7 @@ if st.session_state.user is None:
             elif len(new_pw)<6: st.error("Password at least 6 characters.")
             elif get_user(new_user) or new_user==ADMIN_USERNAME: st.error("Username exists.")
             else:
-                expiry=str(date.today()+timedelta(days=3)); details="|".join([full_name,phone,email,occupation,organization,location,id_number])
+                expiry=str(date.today()+timedelta(days=30)); details="|".join([full_name,phone,email,occupation,organization,location,id_number])
                 try: supabase.table("users").insert({"username":new_user,"password":hash_pw(new_pw),"expiry":expiry,"plan":"Trial","full_name":full_name,"phone":phone,"email":email,"occupation":occupation,"organization":organization,"location":location,"id_number":id_number}).execute(); st.success(f"Created. Trial expires {expiry}. Login.")
                 except Exception:
                     try: supabase.table("users").insert({"username":new_user,"password":hash_pw(new_pw),"expiry":expiry,"plan":"Trial|"+details}).execute(); st.success(f"Created. Trial expires {expiry}. Login.")
@@ -157,6 +151,11 @@ if st.session_state.user is None:
         st.write("For security, password reset is done by admin after identity/payment verification. Do not share OTP or old password.")
         st.link_button("Request Password Reset on WhatsApp","https://wa.me/233246963816?text=I%20forgot%20my%20DARFOSAPP%20password.%20My%20username%20is%20"+fp_user)
         st.info("Admin will verify you and set a temporary password. Login and change it immediately if admin gives you one.")
+    with tab4:
+        st.header("Admin Login");apw=st.text_input("Admin Password",type="password",key="admin_tab_pw")
+        if st.button("Login as Admin",key="admin_tab_btn"):
+            if apw==ADMIN_PASSWORD: st.session_state.user="admin";st.rerun()
+            else: st.error("Wrong admin password")
     st.write(f"Pay Pro GHc {PRICE} MoMo {MOMO_NUMBER} DARKWAH BOATENG WA {WA_NUMBER}")
     st.stop()
 current_user=st.session_state.user
@@ -180,7 +179,7 @@ if st.session_state.get("last_audit_page")!=page:
     try: save_record("__audit__",[current_user,page,str(date.today())])
     except Exception: pass
 if st.sidebar.button("Logout"): st.session_state.user=None; st.rerun()
-st.sidebar.caption("DARFOSAPP Version 7.37 Fixed Retriever Edition")
+st.sidebar.caption("DARFOSAPP Version 7.36 Fixed Retriever Edition")
 st.sidebar.caption("Developed by DARKWAH BOATENG")
 try:
     broadcasts=get_records("__broadcast__")
@@ -346,7 +345,7 @@ if page=="Admin Panel" and is_admin:
 if page=="Pay / Renew":
     st.title("💳 Pay / Renew DARFOSAPP Pro")
     st.subheader(f"GHc {PRICE} for 30 days")
-    st.write("Free trial is 3 days. Pro gives full fraud, digital and mobile forensic tools for 30 days.")
+    st.write("Free trial is 1 month. Pro gives full fraud, digital and mobile forensic tools for 30 days.")
     st.header("How to Pay")
     st.write("1. Send MoMo to the number below.")
     st.write("2. Use your DARFOSAPP username as reference.")
@@ -419,7 +418,7 @@ if page=="Digital Forensic Imaging":
         manifest={"case":img_case,"owner":img_owner,"device":img_device,"authority":img_authority,"investigator":img_investigator,"image":image_file.name,"size":len(data),"sha256":sha256,"md5":md5,"files":manifest_files}
         st.download_button("Download Manifest JSON",json.dumps(manifest,indent=2).encode(),"darfos_image_manifest.json","application/json")
         buf=io.BytesIO(); pdf=canvas.Canvas(buf,pagesize=A4); y=800
-        pdf.setFont("Helvetica-Bold",18); pdf.drawString(50,y,"DARFOSAPP 7.37 Imaging Report"); y-=30; pdf.setFont("Helvetica",11)
+        pdf.setFont("Helvetica-Bold",18); pdf.drawString(50,y,"DARFOSAPP 7.35 Imaging Report"); y-=30; pdf.setFont("Helvetica",11)
         for line in [f"Case: {img_case}",f"Owner: {img_owner}",f"Device: {img_device}",f"Authority: {img_authority}",f"Investigator: {img_investigator}",f"Image: {image_file.name}",f"Size: {len(data)}"]:
             pdf.drawString(50,y,line[:100]); y-=18
         pdf.drawString(50,y,"SHA-256:"); y-=15; pdf.setFont("Helvetica",8); pdf.drawString(50,y,sha256); y-=20; pdf.setFont("Helvetica",11); pdf.drawString(50,y,f"MD5: {md5}")
@@ -574,7 +573,7 @@ if page=="Case Management":
     if st.button("Add"): st.session_state.cases.append({"date":str(datetime.now()),"case":case_name,"suspect":suspect,"notes":notes})
     if st.session_state.cases: st.dataframe(pd.DataFrame(st.session_state.cases),use_container_width=True)
     st.stop()
-st.title("🔍 DARFOSAPP Version 7.37")
+st.title("🔍 DARFOSAPP Version 7.36")
 uploaded=st.file_uploader("Upload Excel or CSV supplier,amount,date",type=["csv","xlsx","xls"]) if is_active or is_admin else None
 st.caption("Excel improvement: accepts CSV/XLSX/XLS, cleans GHc/commas in amount, and recognises columns like Supplier Name, Amount Paid, Transaction Date.")
 if not uploaded:
@@ -649,7 +648,7 @@ elif page=="Download Report":
     st.download_button("High Risk CSV",high.to_csv(index=False).encode(),"high_risk.csv","text/csv")
 
 # ============================================================
-# EXPANDED GUIDANCE SECTIONS - DARFOSAPP 7.37
+# EXPANDED GUIDANCE SECTIONS - DARFOSAPP 7.35
 # ============================================================
 
 def fraud_guidance():
@@ -1157,4 +1156,4 @@ def analyzer_guidance():
     st.write("Step 30: document evidence, verify hash, record authority, investigator, date, finding and recommendation for Mobile Analyzer Guidance.")
     return True
 
-st.caption("DARFOSAPP 7.37 | Developed by DARKWAH BOATENG")
+st.caption("DARFOSAPP 7.35 | Developed by DARKWAH BOATENG")
